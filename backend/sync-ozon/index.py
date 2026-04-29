@@ -169,10 +169,10 @@ def sync_ozon_products(user_id: str, client_id: str, api_key: str, conn) -> dict
                     (user_id, sku, name, platform, current_price, old_price, cost_price,
                      commission_pct, logistics_cost, storage_cost_per_unit,
                      ads_cost_per_unit, return_rate_pct, sales, stock, revenue, updated_at)
-                    VALUES (%s,%s,%s,'Ozon',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+                    VALUES (%s,%s,%s,'ozon',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
                     ON CONFLICT (user_id, sku) DO UPDATE SET
                       name                  = EXCLUDED.name,
-                      platform              = 'Ozon',
+                      platform              = 'ozon',
                       old_price             = CASE
                                                 WHEN products.current_price <> EXCLUDED.current_price
                                                 THEN products.current_price

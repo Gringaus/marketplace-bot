@@ -2,6 +2,7 @@ const AUTH_URL = "https://functions.poehali.dev/7a6aa94f-05ea-4ac3-aff2-f289544c
 const PRODUCTS_URL = "https://functions.poehali.dev/3c76d47d-aef4-476e-a827-3f5a8261e881";
 const PRICES_URL = "https://functions.poehali.dev/f159ac5b-5ca7-4e79-9af6-c13e84c115a0";
 const API_LOGS_URL = "https://functions.poehali.dev/d59ab84b-f418-497f-8055-cc0a858e891a";
+const ANALYTICS_URL = "https://functions.poehali.dev/ef88225d-d00c-4459-9e4f-5728ab356ea9";
 
 function getToken(): string | null {
   return localStorage.getItem("auth_token");
@@ -317,6 +318,17 @@ export async function apiGetApiLogs(params: {
 export async function apiClearApiLogs() {
   const res = await fetch(API_LOGS_URL, {
     method: "DELETE",
+    headers: authHeaders(),
+  });
+  return parseResponse(res);
+}
+
+// ── Analytics ─────────────────────────────────────────────────────
+
+export async function apiGetAnalytics(platform: "all" | "ozon" | "wb" = "all", period: number = 30) {
+  const qs = new URLSearchParams({ platform, period: String(period) });
+  const res = await fetch(`${ANALYTICS_URL}?${qs}`, {
+    method: "GET",
     headers: authHeaders(),
   });
   return parseResponse(res);

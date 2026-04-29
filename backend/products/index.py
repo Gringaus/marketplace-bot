@@ -4,22 +4,22 @@ import psycopg2
 from utils import get_conn, require_auth, get_token, cors_headers, SCHEMA
 
 MOCK_OZON_PRODUCTS = [
-    {"sku": "OZ-44821", "name": "Наушники TWS Pro X12", "platform": "Ozon", "current_price": 3990, "cost_price": 1800,
+    {"sku": "OZ-44821", "name": "Наушники TWS Pro X12", "platform": "ozon", "current_price": 3990, "cost_price": 1800,
      "commission_pct": 8, "logistics_cost": 220, "storage_cost_per_unit": 18, "ads_cost_per_unit": 140,
      "return_rate_pct": 4, "sales": 312, "stock": 84, "revenue": 1248000},
-    {"sku": "OZ-77234", "name": "Фитнес-браслет ActFit 5", "platform": "Ozon", "current_price": 3999, "cost_price": 1600,
+    {"sku": "OZ-77234", "name": "Фитнес-браслет ActFit 5", "platform": "ozon", "current_price": 3999, "cost_price": 1600,
      "commission_pct": 9, "logistics_cost": 180, "storage_cost_per_unit": 14, "ads_cost_per_unit": 120,
      "return_rate_pct": 3, "sales": 176, "stock": 203, "revenue": 704000},
-    {"sku": "OZ-38821", "name": "Беспроводная зарядка X3", "platform": "Ozon", "current_price": 1999, "cost_price": 700,
+    {"sku": "OZ-38821", "name": "Беспроводная зарядка X3", "platform": "ozon", "current_price": 1999, "cost_price": 700,
      "commission_pct": 8, "logistics_cost": 140, "storage_cost_per_unit": 10, "ads_cost_per_unit": 60,
      "return_rate_pct": 3, "sales": 134, "stock": 67, "revenue": 268000},
 ]
 
 MOCK_WB_PRODUCTS = [
-    {"sku": "WB-29103", "name": "Умная колонка Hori M2", "platform": "WB", "current_price": 4500, "cost_price": 2100,
+    {"sku": "WB-29103", "name": "Умная колонка Hori M2", "platform": "wb", "current_price": 4500, "cost_price": 2100,
      "commission_pct": 10, "logistics_cost": 260, "storage_cost_per_unit": 22, "ads_cost_per_unit": 190,
      "return_rate_pct": 6, "sales": 198, "stock": 12, "revenue": 891000},
-    {"sku": "WB-51029", "name": "Портативный аккумулятор 20K", "platform": "WB", "current_price": 2500, "cost_price": 950,
+    {"sku": "WB-51029", "name": "Портативный аккумулятор 20K", "platform": "wb", "current_price": 2500, "cost_price": 950,
      "commission_pct": 11, "logistics_cost": 160, "storage_cost_per_unit": 12, "ads_cost_per_unit": 80,
      "return_rate_pct": 5, "sales": 145, "stock": 0, "revenue": 362500},
 ]
@@ -34,7 +34,7 @@ def fetch_products_from_api(platform: str, api_key) -> list:
     WB:   GET  https://statistics-api.wildberries.ru/api/v1/supplier/stocks
           Headers: Authorization: <token>
     """
-    return MOCK_OZON_PRODUCTS if platform == "Ozon" else MOCK_WB_PRODUCTS
+    return MOCK_OZON_PRODUCTS if platform == "ozon" else MOCK_WB_PRODUCTS
 
 
 def handler(event: dict, context) -> dict:
@@ -43,7 +43,8 @@ def handler(event: dict, context) -> dict:
         return {"statusCode": 200, "headers": cors_headers(), "body": ""}
 
     method = event.get("httpMethod", "GET")
-    action = (event.get("queryStringParameters") or {}).get("action", "")
+    qs = event.get("queryStringParameters") or {}
+    action = qs.get("action", "")
     token = get_token(event)
 
     def ok(data):
@@ -61,16 +62,15 @@ def handler(event: dict, context) -> dict:
         if not user_id:
             return err("Не авторизован", 401)
 
-        # Достаём ключи площадок
-        cur.execute(
-            f"SELECT ozon_api_key, wb_api_key FROM {SCHEMA}.users WHERE id = %s", (user_id,)
-        )
-        keys_row = cur.fetchone()
-        ozon_key = keys_row[0] if keys_row else None
-        wb_key = keys_row[1] if keys_row else None
-
         # ── GET — список товаров ─────────────────────────────────────
         if method == "GET":
+            # Опциональный фильтр по платформе
+            platform_filter = (qs.get("platform") or "").lower()
+            if platform_filter in ("ozon", "wb"):
+                where_platform = f"AND p.platform = '{platform_filter}'"
+            else:
+                where_platform = ""
+
             cur.execute(
                 f"""SELECT p.sku, p.name, p.platform, p.current_price, p.old_price,
                            p.cost_price, p.commission_pct, p.logistics_cost, p.storage_cost_per_unit,
@@ -80,7 +80,7 @@ def handler(event: dict, context) -> dict:
                     FROM {SCHEMA}.products p
                     LEFT JOIN {SCHEMA}.applied_prices ap
                            ON ap.user_id = p.user_id AND ap.sku = p.sku
-                    WHERE p.user_id = %s
+                    WHERE p.user_id = %s {where_platform}
                     ORDER BY p.revenue DESC""",
                 (user_id,),
             )
@@ -96,6 +96,8 @@ def handler(event: dict, context) -> dict:
                     p[k] = float(p[k])
                 if p["old_price"] is not None:
                     p["old_price"] = float(p["old_price"])
+                # Нормализуем platform на случай старых данных
+                p["platform"] = (p["platform"] or "").lower()
                 products.append(p)
 
             cur.execute(
@@ -109,13 +111,30 @@ def handler(event: dict, context) -> dict:
                  "started_at": str(r[3]), "finished_at": str(r[4])}
                 for r in cur.fetchall()
             ]
-            return ok({"products": products, "last_sync": last_sync})
+
+            # Сводная статистика по платформам из products
+            cur.execute(
+                f"""SELECT platform,
+                           COUNT(*) AS cnt,
+                           SUM(revenue) AS revenue,
+                           SUM(sales) AS orders
+                    FROM {SCHEMA}.products
+                    WHERE user_id = %s
+                    GROUP BY platform""",
+                (user_id,),
+            )
+            platform_stats = {
+                r[0]: {"products": int(r[1]), "revenue": float(r[2] or 0), "orders": int(r[3] or 0)}
+                for r in cur.fetchall()
+            }
+
+            return ok({"products": products, "last_sync": last_sync, "platform_stats": platform_stats})
 
         # ── POST ?action=sync ────────────────────────────────────────
         elif method == "POST" and action == "sync":
             body = json.loads(event.get("body") or "{}")
-            platform = body.get("platform", "all")
-            platforms = ["Ozon", "WB"] if platform == "all" else [platform]
+            platform = (body.get("platform") or "all").lower()
+            platforms = ["ozon", "wb"] if platform == "all" else [platform]
 
             # Защита: не чаще 1 раза в час
             for pl in platforms:
@@ -127,11 +146,19 @@ def handler(event: dict, context) -> dict:
                     (user_id, pl),
                 )
                 if cur.fetchone():
-                    return err(f"Синхронизация {pl} доступна раз в час", 429)
+                    return err(f"Синхронизация {pl.upper()} доступна раз в час", 429)
+
+            # Достаём ключи площадок
+            cur.execute(
+                f"SELECT ozon_api_key, wb_api_key FROM {SCHEMA}.users WHERE id = %s", (user_id,)
+            )
+            keys_row = cur.fetchone()
+            ozon_key = keys_row[0] if keys_row else None
+            wb_key = keys_row[1] if keys_row else None
 
             total = 0
             for pl in platforms:
-                api_key = ozon_key if pl == "Ozon" else wb_key
+                api_key = ozon_key if pl == "ozon" else wb_key
                 cur.execute(
                     f"INSERT INTO {SCHEMA}.sync_log (user_id, platform, status) VALUES (%s, %s, 'running') RETURNING id",
                     (user_id, pl),
@@ -173,11 +200,8 @@ def handler(event: dict, context) -> dict:
             return ok({"ok": True, "synced": total})
 
         else:
-            return err("Не найдено", 404)
+            return err("Метод не поддерживается", 405)
 
-    except Exception as e:
-        conn.rollback()
-        return err(str(e), 500)
     finally:
         cur.close()
         conn.close()

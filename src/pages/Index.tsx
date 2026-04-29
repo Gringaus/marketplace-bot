@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import Icon from "@/components/ui/icon";
 import { useAuth } from "@/hooks/useAuth";
-import { apiGetProducts, apiGetPrices, apiSavePrice, apiSyncProducts, apiGetRecommendations, apiGetPriceHistory, apiGetRules, apiCreateRule, apiUpdateRule, apiGetIntegration, apiSaveIntegration, apiVerifyIntegration, apiSyncOzon, apiSyncOzonSales, apiSyncOzonFull, apiPushPriceToOzon, apiSaveWbIntegration, apiGetWbIntegration, apiVerifyWbToken, apiSyncWb, apiSyncWbSales, apiSyncWbFull, apiPushPriceToWb, apiGetApiLogs, apiClearApiLogs } from "@/lib/api";
+import { apiGetProducts, apiGetPrices, apiSavePrice, apiSyncProducts, apiGetRecommendations, apiGetPriceHistory, apiGetRules, apiCreateRule, apiUpdateRule, apiGetIntegration, apiSaveIntegration, apiVerifyIntegration, apiSyncOzon, apiSyncOzonSales, apiSyncOzonFull, apiPushPriceToOzon, apiSaveWbIntegration, apiGetWbIntegration, apiVerifyWbToken, apiSyncWb, apiSyncWbSales, apiSyncWbFull, apiPushPriceToWb, apiGetApiLogs, apiClearApiLogs, apiGetAnalytics } from "@/lib/api";
 
 type Section = "sync" | "analytics" | "finance" | "pricing" | "products" | "orders" | "settings";
 type Platform = "all" | "ozon" | "wb";
@@ -802,6 +802,13 @@ export default function Index() {
   const [wbTableResult, setWbTableResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [wbTableCooldown, setWbTableCooldown] = useState(false);
 
+  // Analytics from backend
+  type AnalyticsByPlatform = { platform: string; product_count: number; total_revenue: number; total_sales: number; total_stock: number; avg_price: number; out_of_stock: number };
+  type AnalyticsMonthly = { month: string; total_revenue: number; total_orders: number; ozon: number; wb: number };
+  type AnalyticsSummary = { total_revenue: number; total_products: number; total_sales: number; total_stock: number; out_of_stock: number; period_revenue: number; period_orders: number; period_days: number };
+  const [analyticsData, setAnalyticsData] = useState<{ summary: AnalyticsSummary; by_platform: Record<string, AnalyticsByPlatform>; monthly_chart: AnalyticsMonthly[]; platform_split: { platform: string; label: string; revenue: number; revenue_pct: number; products: number; sales: number }[]; has_data: boolean } | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+
   // API Logs
   type ApiLog = { id: string; platform: string; endpoint: string; status_code: number | null; error: string | null; created_at: string };
   type ApiLogsStats = { auth_errors: number; rate_limit: number; server_errors: number };
@@ -837,6 +844,13 @@ export default function Index() {
   const [wbSalesSyncing, setWbSalesSyncing] = useState(false);
   const [wbFullSyncing, setWbFullSyncing] = useState(false);
   const [wbStatus, setWbStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const loadAnalytics = useCallback(async (plat: "all" | "ozon" | "wb" = "all", period = 30) => {
+    setAnalyticsLoading(true);
+    const data = await apiGetAnalytics(plat, period);
+    if (data && !data.error) setAnalyticsData(data);
+    setAnalyticsLoading(false);
+  }, []);
 
   const loadApiLogs = useCallback(async (filter = apiLogsFilter) => {
     setApiLogsLoading(true);
@@ -919,6 +933,11 @@ export default function Index() {
   }, []);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  // Загружаем аналитику при открытии раздела
+  useEffect(() => {
+    if (activeSection === "analytics") loadAnalytics(platform === "all" ? "all" : platform as "ozon" | "wb");
+  }, [activeSection, platform, loadAnalytics]);
 
   function openCalcDialog(productName: string, initPrice?: number) {
     // Try DB product first, fallback to static CALC_PRODUCTS
@@ -1137,6 +1156,38 @@ export default function Index() {
           {/* ── ANALYTICS ── */}
           {activeSection === "analytics" && (
             <div className="space-y-5">
+              {/* KPI-карточки: реальные данные из БД или статика */}
+              {analyticsData?.has_data ? (() => {
+                const s = analyticsData.summary;
+                const plat = platform === "all" ? null : analyticsData.by_platform[platform];
+                const rev = plat ? plat.total_revenue : s.total_revenue;
+                const sales = plat ? plat.total_sales : s.total_sales;
+                const products = plat ? plat.product_count : s.total_products;
+                const oos = plat ? plat.out_of_stock : s.out_of_stock;
+                const kpis = [
+                  { label: "Выручка (всего)", value: rev.toLocaleString("ru-RU") + " ₽" },
+                  { label: "Товаров", value: String(products) },
+                  { label: "Продаж", value: String(sales) },
+                  { label: "Нет в наличии", value: String(oos), warn: oos > 0 },
+                ];
+                return (
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    {kpis.map((k) => (
+                      <div key={k.label} className="rounded-lg border border-border p-4" style={{ background: "hsl(220,14%,9%)" }}>
+                        <p className="text-xs text-muted-foreground mb-2">{k.label}</p>
+                        <p className={`text-xl font-semibold font-mono-num ${"warn" in k && k.warn ? "text-red-400" : "text-foreground"}`}>{k.value}</p>
+                        <div className="mt-1 flex gap-1 flex-wrap">
+                          {analyticsData.platform_split.filter(p => p.revenue > 0).map(p => (
+                            <span key={p.platform} className="text-[10px] px-1.5 py-0.5 rounded font-medium"
+                              style={p.platform === "ozon" ? { background: "rgba(0,91,255,0.12)", color: "#4d9fff" } : { background: "rgba(203,17,171,0.12)", color: "#e879f9" }}
+                            >{p.label}: {p.revenue_pct}%</span>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })() : (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 {d.stats.map((s) => (
                   <div key={s.label} className="rounded-lg border border-border p-4" style={{ background: "hsl(220,14%,9%)" }}>
@@ -1148,6 +1199,7 @@ export default function Index() {
                   </div>
                 ))}
               </div>
+              )}
 
               <div className="rounded-lg border border-border p-5" style={{ background: "hsl(220,14%,9%)" }}>
                 <div className="flex items-center justify-between mb-5">
@@ -1174,8 +1226,107 @@ export default function Index() {
                 </div>
               </div>
 
+              {/* ── Реальный chart из БД (если есть данные) ── */}
+              {analyticsData?.monthly_chart && analyticsData.monthly_chart.length > 0 && (() => {
+                const chart = analyticsData.monthly_chart;
+                const maxRev = Math.max(...chart.map(m => m.total_revenue), 1);
+                const MONTH_LABELS: Record<string, string> = { "01":"янв","02":"фев","03":"мар","04":"апр","05":"май","06":"июн","07":"июл","08":"авг","09":"сен","10":"окт","11":"ноя","12":"дек" };
+                return (
+                  <div className="rounded-lg border border-border p-5" style={{ background: "hsl(220,14%,9%)" }}>
+                    <div className="flex items-center justify-between mb-5">
+                      <div>
+                        <h2 className="text-sm font-semibold text-foreground">Выручка по месяцам (реальные данные)</h2>
+                        <p className="text-xs text-muted-foreground mt-0.5">{platform === "all" ? "все площадки" : platform === "ozon" ? "Ozon" : "Wildberries"} · последние 12 месяцев</p>
+                      </div>
+                      <div className="flex items-center gap-3 text-[10px]">
+                        {platform === "all" && (<>
+                          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm inline-block" style={{ background: "#005BFF" }} />Ozon</span>
+                          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-sm inline-block" style={{ background: "#CB11AB" }} />WB</span>
+                        </>)}
+                      </div>
+                    </div>
+                    <div className="flex items-end gap-1 h-36">
+                      {chart.map((m, i) => {
+                        const monthLabel = MONTH_LABELS[m.month.split("-")[1]] || m.month;
+                        const isLast = i === chart.length - 1;
+                        if (platform === "all") {
+                          const ozonH = maxRev > 0 ? (m.ozon / maxRev) * 100 : 0;
+                          const wbH = maxRev > 0 ? (m.wb / maxRev) * 100 : 0;
+                          return (
+                            <div key={m.month} className="flex-1 flex flex-col items-center gap-0.5">
+                              <div className="w-full flex items-end gap-0.5" style={{ height: 112 }}>
+                                <div className="flex-1 rounded-t-sm transition-all" style={{ height: `${ozonH}%`, minHeight: ozonH > 0 ? 3 : 0, background: isLast ? "#005BFF" : "#005BFF4D" }} />
+                                <div className="flex-1 rounded-t-sm transition-all" style={{ height: `${wbH}%`, minHeight: wbH > 0 ? 3 : 0, background: isLast ? "#CB11AB" : "#CB11AB4D" }} />
+                              </div>
+                              <span className="text-[9px] text-muted-foreground">{monthLabel}</span>
+                            </div>
+                          );
+                        }
+                        const h = maxRev > 0 ? (m.total_revenue / maxRev) * 100 : 0;
+                        return (
+                          <div key={m.month} className="flex-1 flex flex-col items-center gap-1">
+                            <div className="w-full rounded-sm chart-bar" style={{ height: `${h}%`, minHeight: h > 0 ? 4 : 0, background: isLast ? platformAccent : `${platformAccent}4D` }} />
+                            <span className="text-[10px] text-muted-foreground">{monthLabel}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* ── COMPARE BLOCK (only "all") ── */}
-              {platform === "all" && (
+              {platform === "all" && analyticsData?.has_data && analyticsData.platform_split.some(p => p.revenue > 0) && (
+                <div className="rounded-lg border border-border overflow-hidden" style={{ background: "hsl(220,14%,9%)" }}>
+                  <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-border">
+                    <div className="flex items-center gap-2">
+                      <Icon name="GitCompare" size={15} className="text-primary" />
+                      <h2 className="text-sm font-semibold text-foreground">Реальное сравнение площадок</h2>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-[1fr_140px_140px] border-b border-border">
+                    <div className="px-5 py-2.5" />
+                    <div className="px-4 py-2.5 flex items-center gap-2 border-l border-border" style={{ background: "rgba(0,91,255,0.06)" }}>
+                      <span className="w-2 h-2 rounded-full" style={{ background: "#005BFF" }} />
+                      <span className="text-xs font-semibold text-blue-400">Ozon</span>
+                    </div>
+                    <div className="px-4 py-2.5 flex items-center gap-2 border-l border-border" style={{ background: "rgba(203,17,171,0.06)" }}>
+                      <span className="w-2 h-2 rounded-full" style={{ background: "#CB11AB" }} />
+                      <span className="text-xs font-semibold text-pink-400">Wildberries</span>
+                    </div>
+                  </div>
+                  {(() => {
+                    const oz = analyticsData.by_platform["ozon"] || { total_revenue: 0, product_count: 0, total_sales: 0, total_stock: 0, out_of_stock: 0 };
+                    const wb = analyticsData.by_platform["wb"] || { total_revenue: 0, product_count: 0, total_sales: 0, total_stock: 0, out_of_stock: 0 };
+                    const rows = [
+                      { label: "Выручка", ozonV: oz.total_revenue.toLocaleString("ru-RU") + " ₽", ozonR: oz.total_revenue, wbV: wb.total_revenue.toLocaleString("ru-RU") + " ₽", wbR: wb.total_revenue },
+                      { label: "Товаров", ozonV: String(oz.product_count), ozonR: oz.product_count, wbV: String(wb.product_count), wbR: wb.product_count },
+                      { label: "Продаж", ozonV: String(oz.total_sales), ozonR: oz.total_sales, wbV: String(wb.total_sales), wbR: wb.total_sales },
+                      { label: "Нет в наличии", ozonV: String(oz.out_of_stock), ozonR: oz.out_of_stock, wbV: String(wb.out_of_stock), wbR: wb.out_of_stock, lowerBetter: true },
+                    ];
+                    return rows.map((row, i) => {
+                      const ozonWins = row.lowerBetter ? row.ozonR <= row.wbR : row.ozonR >= row.wbR;
+                      const wbWins = row.lowerBetter ? row.wbR <= row.ozonR : row.wbR >= row.ozonR;
+                      return (
+                        <div key={row.label} className="grid grid-cols-[1fr_140px_140px] border-b border-border last:border-0">
+                          <div className="px-5 py-3 text-xs text-muted-foreground">{row.label}</div>
+                          <div className={`px-4 py-3 text-xs font-mono-num border-l border-border font-medium ${ozonWins && !wbWins ? "text-blue-400" : "text-foreground"}`}
+                            style={{ background: ozonWins && !wbWins ? "rgba(0,91,255,0.04)" : "transparent" }}>
+                            {ozonWins && !wbWins && <span className="mr-1 text-blue-400">▲</span>}{row.ozonV}
+                          </div>
+                          <div className={`px-4 py-3 text-xs font-mono-num border-l border-border font-medium ${wbWins && !ozonWins ? "text-pink-400" : "text-foreground"}`}
+                            style={{ background: wbWins && !ozonWins ? "rgba(203,17,171,0.04)" : "transparent" }}>
+                            {wbWins && !ozonWins && <span className="mr-1 text-pink-400">▲</span>}{row.wbV}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+
+              {/* ── COMPARE BLOCK статика (only "all", нет реальных данных) ── */}
+              {platform === "all" && (!analyticsData?.has_data || !analyticsData.platform_split.some(p => p.revenue > 0)) && (
                 <div className="rounded-lg border border-border overflow-hidden" style={{ background: "hsl(220,14%,9%)" }}>
                   <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-border">
                     <div className="flex items-center gap-2">
@@ -1724,7 +1875,7 @@ export default function Index() {
                     {dbLoaded && dbProducts.length > 0 && (() => {
                       const filtered = platform === "all"
                         ? dbProducts
-                        : dbProducts.filter((p) => (platform === "ozon" ? p.platform === "Ozon" : p.platform === "WB"));
+                        : dbProducts.filter((p) => p.platform?.toLowerCase() === platform);
                       return filtered.map((p) => {
                         const appliedPrice = appliedPrices[p.sku] ?? p.current_price;
                         const isChanged = appliedPrices[p.sku] !== undefined;
@@ -1745,7 +1896,7 @@ export default function Index() {
                             <td className="px-4 py-3 text-foreground">{p.name}</td>
                             {platform === "all" && (
                               <td className="px-4 py-3">
-                                <span className={`text-xs px-2 py-0.5 rounded font-medium ${p.platform === "Ozon" ? "text-blue-400 bg-blue-400/10" : "text-pink-400 bg-pink-400/10"}`}>{p.platform}</span>
+                                <span className={`text-xs px-2 py-0.5 rounded font-medium ${p.platform?.toLowerCase() === "ozon" ? "text-blue-400 bg-blue-400/10" : "text-pink-400 bg-pink-400/10"}`}>{p.platform?.toLowerCase() === "ozon" ? "Ozon" : "WB"}</span>
                               </td>
                             )}
                             <td className="px-4 py-3 font-mono-num text-xs text-muted-foreground">{p.sku}</td>
@@ -1766,7 +1917,7 @@ export default function Index() {
                                 {/* Изменение цены на площадке */}
                                 {p.old_price && Math.abs(p.old_price - p.current_price) > 0.5 && (
                                   <span className={`text-[10px] font-mono-num ${p.current_price < p.old_price ? "text-green-400" : "text-red-400"}`}>
-                                    {p.current_price < p.old_price ? "−" : "+"}{Math.abs(p.current_price - p.old_price).toLocaleString("ru-RU")} ₽ на Ozon
+                                    {p.current_price < p.old_price ? "−" : "+"}{Math.abs(p.current_price - p.old_price).toLocaleString("ru-RU")} ₽ на {p.platform?.toLowerCase() === "ozon" ? "Ozon" : "WB"}
                                   </span>
                                 )}
                               </div>

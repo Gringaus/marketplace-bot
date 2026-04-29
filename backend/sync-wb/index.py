@@ -308,10 +308,10 @@ def sync_wb_products(user_id: str, api_token: str, conn) -> dict:
                     (user_id, sku, name, platform, current_price, old_price, cost_price,
                      commission_pct, logistics_cost, storage_cost_per_unit,
                      ads_cost_per_unit, return_rate_pct, stock, updated_at)
-                    VALUES (%s,%s,%s,'WB',%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+                    VALUES (%s,%s,%s,'wb',%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
                     ON CONFLICT (user_id, sku) DO UPDATE SET
                       name                  = EXCLUDED.name,
-                      platform              = 'WB',
+                      platform              = 'wb',
                       old_price             = CASE
                                                 WHEN EXCLUDED.current_price > 0
                                                  AND products.current_price <> EXCLUDED.current_price

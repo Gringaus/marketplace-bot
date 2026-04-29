@@ -1,0 +1,12 @@
+{
+  "tests": [
+    {
+      "name": "GET без авторизации → 401",
+      "method": "GET",
+      "path": "/",
+      "expectedStatus": 401,
+      "expectedBody": { "error": "Не авторизован" },
+      "bodyMatcher": "partial"
+    }
+  ]
+}
